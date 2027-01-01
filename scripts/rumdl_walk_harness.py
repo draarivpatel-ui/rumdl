@@ -32,6 +32,7 @@ except Exception:  # pragma: no cover - the artifact records the fallback
 SEED = 20270101
 
 FLAVORS = {
+    "default",
     "standard",
     "gfm",
     "mkdocs",
