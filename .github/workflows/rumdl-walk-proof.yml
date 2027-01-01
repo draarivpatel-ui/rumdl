@@ -1,0 +1,81 @@
+name: rumdl-walk-proof
+
+on:
+  push:
+    branches:
+      - proof/rumdl-walk-1
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rumdl-walk-proof-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CASES: 40
+  REAL_LIMIT: 8
+
+jobs:
+  walk:
+    timeout-minutes: 90
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: standard-gfm
+            flavors: standard gfm
+          - label: mkdocs-mdx
+            flavors: mkdocs mdx
+          - label: quarto-pandoc
+            flavors: quarto pandoc
+          - label: obsidian-kramdown
+            flavors: obsidian kramdown
+          - label: azure-myst
+            flavors: azure_devops myst
+          - label: hugo-mdg
+            flavors: hugo mdg
+          - label: gh-aw
+            flavors: gh-aw
+    name: semantic walk (${{ matrix.label }})
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install released rumdl and independent renderers
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install 'rumdl==0.5.0' cmarkgfm beautifulsoup4 markdown pymdown-extensions
+          rumdl --version
+          python - <<'PY'
+          import cmarkgfm
+          print('cmark-gfm independent renderer ready')
+          PY
+
+      - name: Run semantic comparisons
+        run: |
+          set -euo pipefail
+          mkdir -p proof-artifacts
+          for flavor in ${{ matrix.flavors }}; do
+            echo "=== flavor: $flavor ==="
+            python scripts/rumdl_walk_harness.py \
+              --flavor "$flavor" \
+              --cases "$CASES" \
+              --real-limit "$REAL_LIMIT" \
+              --work "$RUNNER_TEMP/rumdl-walk-work-$flavor" \
+              --out "$GITHUB_WORKSPACE/proof-artifacts"
+          done
+
+      - name: Upload proof artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rumdl-walk-${{ matrix.label }}
+          path: proof-artifacts/
+          retention-days: 3
