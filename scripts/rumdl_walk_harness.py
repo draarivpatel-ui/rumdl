@@ -496,6 +496,10 @@ def run_command(command, cwd, timeout=900):
         }
 
 
+def flavor_args(flavor: str):
+    return [] if flavor == "default" else ["--flavor", flavor]
+
+
 def run_check_json(rumdl: str, flavor: str, path: Path, cwd: Path, output_file: Path):
     command = [
         rumdl,
@@ -504,8 +508,7 @@ def run_check_json(rumdl: str, flavor: str, path: Path, cwd: Path, output_file: 
         "--no-cache",
         "--color",
         "never",
-        "--flavor",
-        flavor,
+        *flavor_args(flavor),
         "--output-format",
         "json",
         str(path),
@@ -807,7 +810,7 @@ def main():
     initial_warnings, initial_info = run_check_json(args.rumdl, args.flavor, original, work, out / f"initial-check-{args.flavor}.json")
     run_infos.append(initial_info)
 
-    fmt_command = [args.rumdl, "fmt", "--no-config", "--no-cache", "--color", "never", "--flavor", args.flavor, str(fixed)]
+    fmt_command = [args.rumdl, "fmt", "--no-config", "--no-cache", "--color", "never", *flavor_args(args.flavor), str(fixed)]
     first_fmt = run_command(fmt_command, work)
     run_infos.append(first_fmt)
 
@@ -819,8 +822,7 @@ def main():
         "--no-cache",
         "--color",
         "never",
-        "--flavor",
-        args.flavor,
+        *flavor_args(args.flavor),
         str(check_fixed),
     ]
     check_fix = run_command(check_fix_command, work)
