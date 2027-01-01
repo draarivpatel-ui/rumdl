@@ -252,12 +252,12 @@ def front_matter(rng):
 def component_nested_list_code(rng):
     return (
         "- outer item\n"
-        "  - nested item with `code | pipe`\n"
+        "    - nested item with `code | pipe`\n"
         "\n"
-        "    ```text\n"
-        "    nested code stays literal # not a heading\n"
-        "    second line\n"
-        "    ```\n"
+        "        ```text\n"
+        "        nested code stays literal # not a heading\n"
+        "        second line\n"
+        "        ```\n"
         "- next outer item\n"
     )
 
@@ -281,7 +281,7 @@ def component_footnote(rng):
 
 
 def component_tasks(rng):
-    return "- [ ] open task\n- [x] completed task\n  - [ ] nested task\n"
+    return "- [ ] open task\n- [x] completed task\n    - [ ] nested task\n"
 
 
 def component_links(rng):
@@ -301,15 +301,13 @@ def component_quote_list(rng):
 
 
 def component_heading(rng, index):
-    variant = rng.randrange(5)
+    variant = rng.randrange(4)
     if variant == 0:
         return f"## Heading with closing signs ##\n"
     if variant == 1:
-        return f"## Heading with trailing punctuation!\n"
-    if variant == 2:
         return f"Setext heading {index}\n----------------\n"
-    if variant == 3:
-        return f"### Unicode heading こんにちは مرحبا\n"
+    if variant == 2:
+        return f"## Unicode heading こんにちは مرحبا\n"
     return f"## Ordinary heading {index}\n"
 
 
@@ -334,7 +332,23 @@ def component_bare_link(rng):
 
 
 def component_mkdocs(rng):
-    return "!!! note \"Generated note\"\n    Admonition text with `code`.\n\n    - admonition item\n\n??? question \"Collapsible\"\n    Hidden text.\n"
+    return (
+        "!!! note \"Generated note\"\n"
+        "    Admonition text with `code`.\n"
+        "\n"
+        "    - admonition item\n"
+        "\n"
+        "??? question \"Collapsible\"\n"
+        "    Hidden text.\n"
+        "\n"
+        "-   An item with a table:\n"
+        "\n"
+        "    | A | B |\n"
+        "    | --- | --- |\n"
+        "    | 1 | 2 |\n"
+        "\n"
+        "-   The next item.\n"
+    )
 
 
 def component_mdx(rng):
@@ -366,14 +380,14 @@ def component_hugo(rng):
 
 
 def component_gherkin(rng):
-    return "### Scenario: generated example\n\nGiven an ordinary precondition\nWhen an action happens\nThen a result is visible\n"
+    return "## Scenario: generated example\n\nGiven an ordinary precondition\nWhen an action happens\nThen a result is visible\n"
 
 
 def component_ghaw(rng):
     return "<!--#if github.event_name == 'push' -->\nConditional documentation text.\n<!--#/if-->\n"
 
 
-COMPONENTS = [
+BASE_COMPONENTS = [
     component_nested_list_code,
     component_table,
     component_html_block,
@@ -387,20 +401,24 @@ COMPONENTS = [
     component_reference_definitions,
     component_emphasis_mix,
     component_bare_link,
-    component_mkdocs,
-    component_mdx,
-    component_mathish,
-    component_obsidian,
-    component_kramdown,
-    component_colon_fence,
-    component_myst,
-    component_hugo,
-    component_gherkin,
-    component_ghaw,
 ]
 
+FLAVOR_COMPONENTS = {
+    "mkdocs": [component_mkdocs],
+    "mdx": [component_mdx],
+    "pandoc": [component_mathish],
+    "quarto": [component_mathish],
+    "obsidian": [component_obsidian],
+    "kramdown": [component_kramdown],
+    "azure_devops": [component_colon_fence],
+    "myst": [component_myst],
+    "hugo": [component_hugo],
+    "mdg": [component_gherkin],
+    "gh-aw": [component_ghaw],
+}
 
-def generate_documents(target: Path, count: int):
+
+def generate_documents(target: Path, count: int, flavor: str):
     target.mkdir(parents=True, exist_ok=True)
     rng = random.Random(SEED)
     made = []
@@ -410,10 +428,21 @@ def generate_documents(target: Path, count: int):
         if local.random() < 0.18:
             parts.append(front_matter(local))
         parts.append(f"# Generated document {index}\n")
-        pieces = local.sample(COMPONENTS, 5 + local.randrange(4))
+        pieces = local.sample(BASE_COMPONENTS, 5 + local.randrange(4))
         parts.append(component_heading(local, index))
         parts.extend(piece(local) for piece in pieces)
-        text = "\n".join(part.rstrip("\n") for part in parts) + "\n"
+        flavor_pieces = FLAVOR_COMPONENTS.get(flavor, [])
+        if flavor_pieces and local.random() < 0.55:
+            parts.extend(piece(local) for piece in flavor_pieces)
+        text = ""
+        for part_index, part in enumerate(parts):
+            body = part.rstrip("\n")
+            if part_index == 0:
+                text = body
+            else:
+                separator = "\n\n" if local.random() < 0.78 else "\n"
+                text += separator + body
+        text += "\n"
         # A minority exercise preservation rather than generation: CRLF, BOM, and no final newline.
         newline = "crlf" if local.random() < 0.13 else "lf"
         bom = local.random() < 0.05
@@ -715,7 +744,7 @@ def main():
     second = work / "second"
     original.mkdir()
     real_statuses = download_real_files(original, args.real_limit)
-    generated = generate_documents(original, args.cases)
+    generated = generate_documents(original, args.cases, args.flavor)
     copy_tree_files(original, fixed)
 
     run_infos = []
