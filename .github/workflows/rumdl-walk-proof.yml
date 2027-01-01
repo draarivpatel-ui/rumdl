@@ -13,10 +13,87 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  CASES: 40
-  REAL_LIMIT: 8
+  CASES: 5000
+  REAL_LIMIT: 60
 
 jobs:
+
+  targeted-repro:
+    timeout-minutes: 20
+    runs-on: ubuntu-latest
+    name: targeted MkDocs reproductions
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install released rumdl and independent renderer
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install 'rumdl==0.5.0' markdown pymdown-extensions
+          rumdl --version
+
+      - name: Prove MkDocs list spacing and admonition behavior
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/rumdl-targeted"
+          mkdir -p "$work"
+
+          cat > "$work/md030-before.md" <<'EOF'
+          -   An item with a table:
+
+              | A | B |
+              | --- | --- |
+              | 1 | 2 |
+
+          -   The next item.
+          EOF
+          sed -i 's/^          //' "$work/md030-before.md"
+          cp "$work/md030-before.md" "$work/md030-after.md"
+          rumdl fmt --no-config --no-cache --flavor mkdocs "$work/md030-after.md" >/dev/null 2>&1 || true
+          echo '--- MD030 input ---'
+          cat -n "$work/md030-before.md"
+          echo '--- MD030 after released rumdl ---'
+          cat -n "$work/md030-after.md"
+
+          cat > "$work/md031-before.md" <<'EOF'
+          !!! note "Note"
+              Admonition text.
+
+          ??? question "Collapsible"
+              Hidden text.
+          > A quote
+          EOF
+          sed -i 's/^          //' "$work/md031-before.md"
+          cp "$work/md031-before.md" "$work/md031-after.md"
+          timeout 20 rumdl fmt --no-config --no-cache --flavor mkdocs "$work/md031-after.md" >/dev/null 2>&1 || true
+          cp "$work/md031-after.md" "$work/md031-second.md"
+          timeout 20 rumdl fmt --no-config --no-cache --flavor mkdocs "$work/md031-second.md" >/dev/null 2>&1 || true
+          echo '--- MD031 input ---'
+          cat -n "$work/md031-before.md"
+          echo '--- MD031 after released rumdl, first 80 lines ---'
+          cat -n "$work/md031-after.md" | sed -n '1,80p'
+          echo "--- MD031 line counts: input $(wc -l < "$work/md031-before.md"), first $(wc -l < "$work/md031-after.md"), second $(wc -l < "$work/md031-second.md")"
+          if cmp -s "$work/md031-after.md" "$work/md031-second.md"; then echo 'MD031 second run: unchanged'; else echo 'MD031 second run: CHANGED'; fi
+
+          python - "$work" <<'PY'
+          import difflib
+          import pathlib
+          import sys
+          import markdown
+
+          work = pathlib.Path(sys.argv[1])
+          extensions = ["extra", "admonition", "pymdownx.details", "pymdownx.superfences"]
+          for stem in ["md030", "md031"]:
+              before = (work / f"{stem}-before.md").read_text()
+              after = (work / f"{stem}-after.md").read_text()
+              before_html = markdown.markdown(before, extensions=extensions, output_format="html5")
+              after_html = markdown.markdown(after, extensions=extensions, output_format="html5")
+              print(f"--- Python-Markdown HTML diff for {stem} ---")
+              diff = list(difflib.unified_diff(before_html.splitlines(), after_html.splitlines(), lineterm=""))
+              print("\n".join(diff[:120]) if diff else "same canonical input to comparison: rendered HTML identical")
+          PY
+
   walk:
     timeout-minutes: 90
     runs-on: ubuntu-latest
