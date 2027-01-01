@@ -489,7 +489,6 @@ impl Rule for MD031BlanksAroundFences {
             while i < lines.len() {
                 let line = lines[i];
 
-                // Skip if this line is inside a fenced code block
                 while let Some(&(start, end, _)) = fences.peek() {
                     if start > i {
                         break;
@@ -497,10 +496,7 @@ impl Rule for MD031BlanksAroundFences {
                     fenced_through = Some(fenced_through.map_or(end, |previous: usize| previous.max(end)));
                     fences.next();
                 }
-                if fenced_through.is_some_and(|end| i <= end) {
-                    i += 1;
-                    continue;
-                }
+                let in_fenced_block = fenced_through.is_some_and(|end| i <= end);
 
                 // Skip if this line is inside a PyMdown block
                 if ctx.line_info(i + 1).is_some_and(|info| info.in_pymdown_block) {
@@ -514,6 +510,13 @@ impl Rule for MD031BlanksAroundFences {
                     .is_some_and(|&indent| !mkdocs_admonitions::is_admonition_content(line, indent))
                 {
                     admonition_indents.pop();
+                }
+
+                // A fenced line can end an admonition but never opens one. The fence check reports
+                // the blank line before a fence.
+                if in_fenced_block {
+                    i += 1;
+                    continue;
                 }
 
                 // Check for MkDocs admonition start
@@ -559,7 +562,8 @@ impl Rule for MD031BlanksAroundFences {
                     {
                         let (start_line, start_col, end_line, end_col) = calculate_line_range(i + 1, lines[i]);
 
-                        let bq_prefix = ctx.blockquote_prefix_for_blank_line(i);
+                        // Tracked admonitions are never inside a quote, so the separator is an empty
+                        // line. A ">" here would itself end the admonition and be reported again.
                         warnings.push(LintWarning {
                             rule_name: Some(self.name().to_string()),
                             line: start_line,
@@ -570,7 +574,7 @@ impl Rule for MD031BlanksAroundFences {
                             severity: Severity::Warning,
                             fix: Some(Fix::new(
                                 ctx.line_column_byte_range_with_length(i + 1, 1, 0),
-                                format!("{bq_prefix}\n"),
+                                "\n".to_string(),
                             )),
                         });
                     }
@@ -954,6 +958,77 @@ echo "nested"
             warnings.is_empty(),
             "Expected no warnings for admonition after frontmatter, got: {warnings:?}"
         );
+    }
+
+    #[test]
+    fn admonition_before_quote_gets_one_real_blank_line() {
+        let rule = MD031BlanksAroundFences::default();
+        let content = "!!! note \"Note\"\n    Admonition text.\n> A quote\n";
+        let expected = "!!! note \"Note\"\n    Admonition text.\n\n> A quote\n";
+
+        let once_ctx = LintContext::new(content, crate::config::MarkdownFlavor::MkDocs, None);
+        let once = rule.fix(&once_ctx).unwrap();
+        assert_eq!(once, expected, "after one run");
+
+        let twice_ctx = LintContext::new(&once, crate::config::MarkdownFlavor::MkDocs, None);
+        let twice = rule.fix(&twice_ctx).unwrap();
+        assert_eq!(twice, expected, "after two runs");
+    }
+
+    #[test]
+    fn admonition_ending_in_a_quote_line_gets_a_real_blank_line() {
+        let rule = MD031BlanksAroundFences::default();
+        let content = "!!! note\n    > Quoted text.\nPlain text.\n";
+        let expected = "!!! note\n    > Quoted text.\n\nPlain text.\n";
+
+        let once_ctx = LintContext::new(content, crate::config::MarkdownFlavor::MkDocs, None);
+        let once = rule.fix(&once_ctx).unwrap();
+        assert_eq!(once, expected, "after one run");
+
+        let twice_ctx = LintContext::new(&once, crate::config::MarkdownFlavor::MkDocs, None);
+        let twice = rule.fix(&twice_ctx).unwrap();
+        assert_eq!(twice, expected, "after two runs");
+    }
+
+    #[test]
+    fn admonition_ending_in_a_python_session_gets_a_real_blank_line() {
+        let rule = MD031BlanksAroundFences::default();
+        let content = "!!! example\n    Try it:\n\n        >>> add(1, 2)\nDone.\n";
+        let expected = "!!! example\n    Try it:\n\n        >>> add(1, 2)\n\nDone.\n";
+
+        let once_ctx = LintContext::new(content, crate::config::MarkdownFlavor::MkDocs, None);
+        let once = rule.fix(&once_ctx).unwrap();
+        assert_eq!(once, expected, "after one run");
+
+        let twice_ctx = LintContext::new(&once, crate::config::MarkdownFlavor::MkDocs, None);
+        let twice = rule.fix(&twice_ctx).unwrap();
+        assert_eq!(twice, expected, "after two runs");
+    }
+
+    #[test]
+    fn admonition_before_quoted_fence_leaves_the_quote_whole() {
+        let rule = MD031BlanksAroundFences::default();
+        let content = "!!! note\n    Text.\n\n> ```\n> x\n> ```\n>\n> more\n";
+        let expected = content;
+
+        let once_ctx = LintContext::new(content, crate::config::MarkdownFlavor::MkDocs, None);
+        let once = rule.fix(&once_ctx).unwrap();
+        assert_eq!(once, expected, "after one run");
+
+        let twice_ctx = LintContext::new(&once, crate::config::MarkdownFlavor::MkDocs, None);
+        let twice = rule.fix(&twice_ctx).unwrap();
+        assert_eq!(twice, expected, "after two runs");
+    }
+
+    #[test]
+    fn admonition_before_fence_reports_only_the_fence_warning() {
+        let rule = MD031BlanksAroundFences::default();
+        let content = "!!! note\n    Text.\n```\ncode\n```\n";
+        let ctx = LintContext::new(content, crate::config::MarkdownFlavor::MkDocs, None);
+        let warnings = rule.check(&ctx).unwrap();
+
+        assert_eq!(warnings.len(), 1, "exactly one warning, got: {warnings:?}");
+        assert_eq!(warnings[0].message, "No blank line before fenced code block");
     }
 
     #[test]
