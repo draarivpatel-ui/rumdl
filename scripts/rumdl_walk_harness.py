@@ -437,6 +437,10 @@ def generate_documents(target: Path, count: int, flavor: str):
         flavor_pieces = FLAVOR_COMPONENTS.get(flavor, [])
         if flavor_pieces and local.random() < 0.55:
             parts.extend(piece(local) for piece in flavor_pieces)
+        # A fixed lint-clean sentinel makes final-line preservation meaningful:
+        # any change to this line is unexpected rather than merely a fix to a
+        # randomly selected construct that happened to be last.
+        parts.append("Generated preservation sentinel omega 20270101.")
         text = ""
         for part_index, part in enumerate(parts):
             body = part.rstrip("\n")
@@ -775,6 +779,12 @@ def write_markdown_summary(out: Path, flavor: str, totals, semantic_records, byt
     (out / f"summary-{flavor}.md").write_text("\n".join(lines), encoding="utf-8")
 
 
+def bounded_detail_records(rows, limit=500):
+    real = [row for row in rows if row["file"].startswith("real-")]
+    generated = [row for row in rows if not row["file"].startswith("real-")]
+    return (real + generated)[:limit]
+
+
 def copy_tree_files(source: Path, target: Path):
     if target.exists():
         shutil.rmtree(target)
@@ -873,10 +883,10 @@ def main():
         "check_fix_differences_from_fmt": check_fix_differences,
         "real_statuses": real_statuses,
         "run_infos": run_infos,
-        "semantic_records": semantic_records[:500],
-        "byte_records": byte_records[:500],
-        "nonidem_records": nonidem_records[:500],
-        "remaining_records": remaining_records[:500],
+        "semantic_records": bounded_detail_records(semantic_records),
+        "byte_records": bounded_detail_records(byte_records),
+        "nonidem_records": bounded_detail_records(nonidem_records),
+        "remaining_records": bounded_detail_records(remaining_records),
         "all_changed_index": [
             {
                 "file": r["file"],
