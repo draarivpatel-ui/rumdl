@@ -698,7 +698,7 @@ def analyze_tree(original: Path, fixed: Path, second: Path, flavor: str, initial
     return totals, records
 
 
-def write_markdown_summary(out: Path, flavor: str, totals, semantic_records, byte_records, nonidem_records, remaining_records, real_statuses, run_infos):
+def write_markdown_summary(out: Path, flavor: str, totals, semantic_records, byte_records, nonidem_records, remaining_records, real_statuses, run_infos, check_fix_differences):
     lines = [
         f"# rumdl semantic walk: {flavor}",
         "",
@@ -734,6 +734,12 @@ def write_markdown_summary(out: Path, flavor: str, totals, semantic_records, byt
     ok = sum(1 for item in real_statuses if item.get("ok"))
     lines.append(f"Downloaded and used {ok} real files from {len(REAL_SOURCES)} candidates.")
     lines.append("")
+    lines.extend(["## fmt versus check --fix", ""])
+    if check_fix_differences:
+        lines.append(f"`check --fix` differed from `fmt` in {len(check_fix_differences)} files: " + ", ".join(f"`{name}`" for name in check_fix_differences[:20]))
+    else:
+        lines.append("`check --fix` produced byte-identical output to `fmt` for every compared file.")
+    lines.append("")
     for title, rows in [
         ("cmark-gfm semantic differences", semantic_records),
         ("byte or preservation differences", byte_records),
@@ -758,6 +764,17 @@ def copy_tree_files(source: Path, target: Path):
         shutil.copy2(item, target / item.name)
 
 
+def tree_differences(left: Path, right: Path):
+    names = sorted({item.name for item in left.glob("*.md")} | {item.name for item in right.glob("*.md")})
+    different = []
+    for name in names:
+        left_file = left / name
+        right_file = right / name
+        if not left_file.exists() or not right_file.exists() or left_file.read_bytes() != right_file.read_bytes():
+            different.append(name)
+    return different
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--flavor", required=True, choices=sorted(FLAVORS))
@@ -777,12 +794,14 @@ def main():
 
     original = work / "original"
     fixed = work / "fixed"
+    check_fixed = work / "check-fixed"
     first = work / "first"
     second = work / "second"
     original.mkdir()
     real_statuses = download_real_files(original, args.real_limit)
     generated = generate_documents(original, args.cases, args.flavor)
     copy_tree_files(original, fixed)
+    copy_tree_files(original, check_fixed)
 
     run_infos = []
     initial_warnings, initial_info = run_check_json(args.rumdl, args.flavor, original, work, out / f"initial-check-{args.flavor}.json")
@@ -791,6 +810,22 @@ def main():
     fmt_command = [args.rumdl, "fmt", "--no-config", "--no-cache", "--color", "never", "--flavor", args.flavor, str(fixed)]
     first_fmt = run_command(fmt_command, work)
     run_infos.append(first_fmt)
+
+    check_fix_command = [
+        args.rumdl,
+        "check",
+        "--fix",
+        "--no-config",
+        "--no-cache",
+        "--color",
+        "never",
+        "--flavor",
+        args.flavor,
+        str(check_fixed),
+    ]
+    check_fix = run_command(check_fix_command, work)
+    run_infos.append(check_fix)
+    check_fix_differences = tree_differences(fixed, check_fixed)
 
     copy_tree_files(fixed, first)
     second_fmt = run_command(fmt_command, work)
@@ -817,6 +852,7 @@ def main():
         "generated_cases": len(generated),
         "real_downloaded": sum(1 for item in real_statuses if item.get("ok")),
         "totals": totals,
+        "check_fix_differences_from_fmt": check_fix_differences,
         "real_statuses": real_statuses,
         "run_infos": run_infos,
         "semantic_records": semantic_records[:500],
@@ -839,7 +875,7 @@ def main():
         ],
     }
     (out / f"result-{args.flavor}.json").write_text(json.dumps(detailed, indent=2, ensure_ascii=False), encoding="utf-8")
-    write_markdown_summary(out, args.flavor, totals, semantic_records, byte_records, nonidem_records, remaining_records, real_statuses, run_infos)
+    write_markdown_summary(out, args.flavor, totals, semantic_records, byte_records, nonidem_records, remaining_records, real_statuses, run_infos, check_fix_differences)
 
     print(json.dumps({"flavor": args.flavor, "totals": totals, "semantic_files": [r["file"] for r in semantic_records[:30]]}, indent=2))
     return 0
