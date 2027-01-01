@@ -569,6 +569,11 @@ def byte_facts(data: bytes):
     }
 
 
+def final_logical_line(data: bytes):
+    lines = data.splitlines()
+    return lines[-1] if lines else b""
+
+
 def small_diff(before: bytes, after: bytes, max_lines=24):
     before_text = decode_text(before).splitlines(keepends=True)
     after_text = decode_text(after).splitlines(keepends=True)
@@ -589,6 +594,7 @@ def analyze_tree(original: Path, fixed: Path, second: Path, flavor: str, initial
         "bom_changes": 0,
         "newline_style_changes": 0,
         "final_newline_changes": 0,
+        "last_line_changes": 0,
         "not_idempotent": 0,
         "remaining_fixable_files": 0,
         "render_errors": 0,
@@ -619,6 +625,11 @@ def analyze_tree(original: Path, fixed: Path, second: Path, flavor: str, initial
         if before_facts["ends_newline"] != after_facts["ends_newline"]:
             byte_changes["ends_newline"] = [before_facts["ends_newline"], after_facts["ends_newline"]]
             totals["final_newline_changes"] += 1
+        before_last = final_logical_line(before)
+        after_last = final_logical_line(after)
+        if before_last != after_last:
+            byte_changes["last_line"] = "content changed"
+            totals["last_line_changes"] += 1
         not_idempotent = after != again
         if not_idempotent:
             totals["not_idempotent"] += 1
@@ -686,6 +697,8 @@ def analyze_tree(original: Path, fixed: Path, second: Path, flavor: str, initial
             totals[f"{kind}_python_markdown_semantic_differences"] = totals.get(f"{kind}_python_markdown_semantic_differences", 0) + 1
         if record.get("byte_changes"):
             totals[f"{kind}_preservation_changes"] = totals.get(f"{kind}_preservation_changes", 0) + 1
+        if record.get("byte_changes", {}).get("last_line"):
+            totals[f"{kind}_last_line_changes"] = totals.get(f"{kind}_last_line_changes", 0) + 1
         if record.get("not_idempotent"):
             totals[f"{kind}_not_idempotent"] = totals.get(f"{kind}_not_idempotent", 0) + 1
     for kind in ("real", "generated"):
@@ -695,6 +708,7 @@ def analyze_tree(original: Path, fixed: Path, second: Path, flavor: str, initial
             "cmark_semantic_differences",
             "python_markdown_semantic_differences",
             "preservation_changes",
+            "last_line_changes",
             "not_idempotent",
         ):
             totals.setdefault(f"{kind}_{suffix}", 0)
@@ -715,6 +729,7 @@ def write_markdown_summary(out: Path, flavor: str, totals, semantic_records, byt
         f"| BOM changes | {totals['bom_changes']} |",
         f"| line-ending style changes | {totals['newline_style_changes']} |",
         f"| final-newline presence changes | {totals['final_newline_changes']} |",
+        f"| final logical line content changes | {totals['last_line_changes']} |",
         f"| files changed by the second run | {totals['not_idempotent']} |",
         f"| files with fixable findings left | {totals['remaining_fixable_files']} |",
         f"| real files compared | {totals['real_files']} |",
