@@ -559,7 +559,11 @@ impl Rule for MD031BlanksAroundFences {
                     {
                         let (start_line, start_col, end_line, end_col) = calculate_line_range(i + 1, lines[i]);
 
-                        let bq_prefix = ctx.blockquote_prefix_for_blank_line(i);
+                        // The separator belongs to the admonition that is ending, not
+                        // to the block that follows it. Using the following line's
+                        // prefix makes a new blockquote's blank separator another
+                        // quote line, which is never accepted as the required blank.
+                        let bq_prefix = ctx.blockquote_prefix_for_blank_line(i - 1);
                         warnings.push(LintWarning {
                             rule_name: Some(self.name().to_string()),
                             line: start_line,
@@ -954,6 +958,26 @@ echo "nested"
             warnings.is_empty(),
             "Expected no warnings for admonition after frontmatter, got: {warnings:?}"
         );
+    }
+
+    #[test]
+    fn test_fix_after_admonition_before_new_blockquote_converges() {
+        // A blockquote that starts after a top-level admonition is not the
+        // admonition's container. The inserted separator must be a real blank
+        // line, not an empty quote line that MD031 reports again forever.
+        let rule = MD031BlanksAroundFences::default();
+        let content =
+            "!!! note \"Note\"\n    Admonition text.\n\n??? question \"Collapsible\"\n    Hidden text.\n> A quote\n";
+        let expected =
+            "!!! note \"Note\"\n    Admonition text.\n\n??? question \"Collapsible\"\n    Hidden text.\n\n> A quote\n";
+
+        let ctx = LintContext::new(content, crate::config::MarkdownFlavor::MkDocs, None);
+        let fixed = rule.fix(&ctx).unwrap();
+        assert_eq!(fixed, expected);
+
+        let fixed_ctx = LintContext::new(&fixed, crate::config::MarkdownFlavor::MkDocs, None);
+        assert!(rule.check(&fixed_ctx).unwrap().is_empty());
+        assert_eq!(rule.fix(&fixed_ctx).unwrap(), expected);
     }
 
     #[test]
